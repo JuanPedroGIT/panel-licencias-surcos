@@ -7,9 +7,22 @@ const modes: { value: Mode; label: string }[] = [
   { value: 'PROMOTION', label: 'Promoción' },
 ]
 
-const mode = ref<Mode>('PROMOTION')
-const publishedMode = ref('FREE')
-const publishedRevision = ref<number | ''>(1)
+const environment = ref<'dev' | 'prod'>('dev')
+const projects = { dev: 'surcos-dev', prod: 'surkio-prod' } as const
+const project = computed(() => projects[environment.value])
+const consoleUrl = computed(() => `https://console.firebase.google.com/project/${project.value}/config`)
+const confirmed = ref(false)
+const mode = ref<Mode>('FREE')
+const states = { dev: ref({ mode: '', revision: '' as number | '' }), prod: ref({ mode: 'FREE', revision: 1 as number | '' }) }
+const publishedMode = computed({ get: () => states[environment.value].value.mode, set: value => { states[environment.value].value.mode = value; confirmed.value = false } })
+const publishedRevision = computed({ get: () => states[environment.value].value.revision, set: value => { states[environment.value].value.revision = value; confirmed.value = false } })
+function switchEnvironment(next: 'dev' | 'prod') {
+  environment.value = next
+  mode.value = 'FREE'
+  confirmed.value = false
+  noticeDate.value = effectiveDate.value = noticeEs.value = noticeEn.value = message.value = ''
+  offlineDays.value = 30
+}
 const noticeDate = ref('')
 const effectiveDate = ref('')
 const noticeEs = ref('')
@@ -27,6 +40,7 @@ const labels: Record<string, string> = {
 const minInterval = 30 * 24 * 60 * 60 * 1000
 const toUtc = (date: string) => date ? `${date}T00:00:00Z` : ''
 const error = computed(() => {
+  if (!publishedMode.value || !confirmed.value) return 'Comprueba el modo y la revisión actuales en Firebase y confirma los datos.'
   const revision = publishedRevision.value
   if (typeof revision !== 'number' || revision < 1 || !Number.isSafeInteger(revision + 1)) {
     return 'Introduce una revisión publicada válida.'
@@ -74,6 +88,7 @@ function selectMode(next: Mode) {
 
 async function preparePolicy() {
   if (!policyJson.value || !copyDialog.value) return
+  if (environment.value === 'prod' && !window.confirm(`Preparar política ${mode.value} para ${project.value}, revisión ${Number(publishedRevision.value) + 1}? Afectará a usuarios reales si la publicas en Firebase.`)) return
   message.value = 'Selecciona el JSON para copiarlo.'
   copyDialog.value.showModal()
   try {
@@ -95,21 +110,27 @@ async function preparePolicy() {
       </a>
       <nav aria-label="Panel">
         <a class="nav-active" href="#licencias" aria-current="page"><span aria-hidden="true">◇</span> Licencias</a>
-        <a href="https://console.firebase.google.com/project/surcos-dev/config"><span aria-hidden="true">◷</span> Historial en Firebase</a>
+        <a :href="consoleUrl"><span aria-hidden="true">◷</span> Historial en Firebase</a>
       </nav>
     </aside>
 
     <main id="licencias">
       <header class="page-header">
         <h1>Licencias</h1>
-        <span class="environment"><i aria-hidden="true"></i> Entorno de pruebas</span>
+        <label class="environment">Entorno
+          <select :value="environment" @change="switchEnvironment(($event.target as HTMLSelectElement).value as 'dev' | 'prod')">
+            <option value="dev">Desarrollo · surcos-dev</option>
+            <option value="prod">Producción · surkio-prod</option>
+          </select>
+        </label>
       </header>
 
+      <p v-if="environment === 'prod'" class="production-warning" role="alert">Producción: publicar cambios en {{ project }} afecta a usuarios reales.</p>
       <section class="card status-card" aria-label="Estado publicado">
         <h2>Estado publicado</h2>
         <div class="state">
-          <span class="badge">{{ publishedMode }}</span>
-          <span>{{ labels[publishedMode] }}</span>
+          <span class="badge">{{ publishedMode || "Sin verificar" }}</span>
+          <span>{{ labels[publishedMode] || "Consulta Firebase" }}</span>
         </div>
         <label class="revision">
           Revisión
@@ -119,11 +140,13 @@ async function preparePolicy() {
           <summary>Actualizar estado desde la consola</summary>
           <label>Modo publicado
             <select v-model="publishedMode">
+              <option value="">Selecciona el modo actual</option>
               <option v-for="(label, value) in labels" :key="value" :value="value">{{ label }}</option>
             </select>
           </label>
           <p>Indica el modo y la revisión que ves en Remote Config. El panel usa esos datos para preparar la siguiente revisión.</p>
         </details>
+        <label class="confirmation"><input v-model="confirmed" type="checkbox"> He comprobado el modo y la revisión actuales en {{ project }}.</label>
       </section>
 
       <div class="columns">
@@ -191,10 +214,11 @@ async function preparePolicy() {
         <form method="dialog">
           <h2 id="dialog-title">Política lista para Firebase</h2>
           <p role="status">{{ message }}</p>
+          <p>Destino: <strong>{{ project }}</strong>. Comprueba el proyecto antes de publicar.</p>
           <p>Pega el JSON en el valor predeterminado de <code>surcos_access_policy</code> y pulsa <strong>Publicar cambios</strong>.</p>
           <textarea ref="jsonField" :value="policyJson" aria-label="JSON generado" rows="12" readonly spellcheck="false"></textarea>
           <div class="dialog-actions">
-            <a href="https://console.firebase.google.com/project/surcos-dev/config" target="_blank" rel="noopener noreferrer">Abrir Remote Config ↗</a>
+            <a :href="consoleUrl" target="_blank" rel="noopener noreferrer">Abrir Remote Config ↗</a>
             <button type="submit">Cerrar</button>
           </div>
         </form>
@@ -229,6 +253,9 @@ h1, h2, h3, p { margin: 0; }
 h1 { font-size: clamp(2rem, 3.8vw, 3.2rem); line-height: 1.15; letter-spacing: -.045em; }
 h2 { font-size: clamp(1.25rem, 2.3vw, 1.8rem); letter-spacing: -.025em; line-height: 1.2; }
 .environment { color: #355a46; font-size: .88rem; font-weight: 650; display: flex; align-items: center; gap: 9px; }
+.production-warning { padding: 12px; margin-bottom: 16px; border: 1px solid #a65c13; color: #854509; border-radius: 8px; }
+.confirmation { flex-basis: 100%; font-size: .9rem; }
+.confirmation input[type="checkbox"] { width: auto; display: inline; }
 .environment i { width: 9px; height: 9px; background: #3e8b52; border-radius: 50%; }
 .card { min-width: 0; padding: clamp(16px, 2vw, 25px); background: #fff; border: 1px solid #a3b8a7; border-radius: 14px; }
 .status-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-bottom: 22px; }
